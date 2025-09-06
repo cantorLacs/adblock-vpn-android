@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">addBlockTest</string>
+    <string name="ads_blocked_format">%d anuncios bloqueados</string>
+</resources>

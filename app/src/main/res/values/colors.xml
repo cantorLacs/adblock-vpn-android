@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    
+    <!-- Estados VPN -->
+    <color name="vpn_disconnected">#FF757575</color>    <!-- Gris -->
+    <color name="vpn_connecting">#FFFF9800</color>      <!-- Naranja -->
+    <color name="vpn_connected">#FF4CAF50</color>       <!-- Verde -->
+    <color name="vpn_stopping">#FFFF5722</color>       <!-- Rojo naranja -->
+    <color name="vpn_error">#FFF44336</color>          <!-- Rojo -->
+    
+    <!-- Fondos de estado -->
+    <color name="bg_disconnected">#10757575</color>    <!-- Gris transparente -->
+    <color name="bg_connecting">#10FF9800</color>      <!-- Naranja transparente -->
+    <color name="bg_connected">#104CAF50</color>       <!-- Verde transparente -->
+    <color name="bg_stopping">#10FF5722</color>       <!-- Rojo naranja transparente -->
+    <color name="bg_error">#10F44336</color>          <!-- Rojo transparente -->
+</resources>
