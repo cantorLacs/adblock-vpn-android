@@ -1,14 +1,12 @@
 package com.lacs.addblocktest.vpn
 
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
@@ -28,8 +26,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 data class PacketAnalysisResult(
     val shouldBlock: Boolean = false,
-    val domain: String = "",
-    val appName: String = ""
+    val domain: String = ""
 )
 
 class AdBlockVpnService : VpnService() {
@@ -48,7 +45,11 @@ class AdBlockVpnService : VpnService() {
         fun startVpn(context: Context) {
             Log.d(TAG, "🚀 Iniciando servicio VPN...")
             val intent = Intent(context, AdBlockVpnService::class.java)
-            context.startForegroundService(intent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
         
         fun stopVpn(context: Context) {
@@ -68,9 +69,6 @@ class AdBlockVpnService : VpnService() {
     
     // Domain blacklist manager para detección real de anuncios
     private lateinit var domainBlacklistManager: DomainBlacklistManager
-    
-    // Lista de apps con anuncios bloqueados (para evitar duplicados)
-    private val appsWithBlockedAds = mutableSetOf<String>()
     
     // Thread para procesamiento de paquetes
     private var packetProcessingThread: Thread? = null
@@ -99,6 +97,15 @@ class AdBlockVpnService : VpnService() {
             "REQUEST_STATS_UPDATE" -> {
                 Log.d(TAG, "📊 [SERVICIO] Solicitando actualización de estadísticas")
                 sendStatsUpdate()
+                return START_NOT_STICKY
+            }
+            "REQUEST_STATE_UPDATE" -> {
+                Log.d(TAG, "🔄 [SERVICIO] Solicitando actualización de estado")
+                if (isRunning.get()) {
+                    sendStateUpdate("CONNECTED")
+                } else {
+                    sendStateUpdate("STOPPED")
+                }
                 return START_NOT_STICKY
             }
             else -> {
@@ -247,11 +254,8 @@ class AdBlockVpnService : VpnService() {
         // PASO 6: Resetear contadores
         packetsProcessed.set(0)
         adsBlocked.set(0)
-        synchronized(appsWithBlockedAds) {
-            appsWithBlockedAds.clear()
-        }
         packetProcessingThread = null
-        Log.d(TAG, "🛑 [STEP-6] ✅ Contadores y lista de apps reseteados")
+        Log.d(TAG, "🛑 [STEP-6] ✅ Contadores reseteados")
         
         // PASO 7: Terminar el servicio
         try {
@@ -296,9 +300,8 @@ class AdBlockVpnService : VpnService() {
                     if (blockResult.shouldBlock) {
                         adsBlocked.incrementAndGet()
                         
-                        Log.d(TAG, "🛡️ [AD-BLOCK] ¡ANUNCIO REAL BLOQUEADO! Total: ${adsBlocked.incrementAndGet()}")
-                        Log.d(TAG, "🛡️ [AD-BLOCK] Dominio: ${blockResult.domain} | App: ${blockResult.appName}")
-                        Log.d(TAG, "🛡️ [APPS-LIST] Apps con anuncios bloqueados: ${appsWithBlockedAds.size}")
+                        Log.d(TAG, "🛡️ [AD-BLOCK] ¡ANUNCIO BLOQUEADO! Total: ${adsBlocked.get()}")
+                        Log.d(TAG, "🛡️ [AD-BLOCK] Dominio: ${blockResult.domain}")
                         // No escribir el paquete al output para bloquearlo
                     } else {
                         // Permitir el paquete
@@ -385,25 +388,11 @@ class AdBlockVpnService : VpnService() {
                 val isBlocked = domainBlacklistManager.isBlocked(domain)
                 if (isBlocked) {
                     val category = domainBlacklistManager.getCategory(domain)
-                    val appName = getCurrentForegroundApp()
-                    
                     Log.d(TAG, "🚫 [BLOCKED] Dominio bloqueado: $domain (categoría: $category)")
-                    Log.d(TAG, "📱 [APP-DETECTION] App detectada para dominio bloqueado: '$appName'")
-                    
-                    // Agregar app a la lista si se detectó correctamente
-                    if (appName.isNotEmpty()) {
-                        synchronized(appsWithBlockedAds) {
-                            val wasAdded = appsWithBlockedAds.add(appName)
-                            Log.d(TAG, "📱 [APP-LIST] App '$appName' ${if (wasAdded) "agregada" else "ya existía"}. Total apps: ${appsWithBlockedAds.size}")
-                        }
-                    } else {
-                        Log.w(TAG, "⚠️ [APP-DETECTION] No se pudo detectar la app activa para dominio: $domain")
-                    }
                     
                     return PacketAnalysisResult(
                         shouldBlock = true,
-                        domain = domain,
-                        appName = appName
+                        domain = domain
                     )
                 }
             }
@@ -465,42 +454,30 @@ class AdBlockVpnService : VpnService() {
         }
     }
     
-    /**
-     * Obtiene el nombre de la app que está en primer plano
-     */
-    private fun getCurrentForegroundApp(): String {
+    private fun sendStateUpdate(state: String) {
+        Log.d(TAG, "📡 [BROADCAST] Enviando estado: '$state'")
         try {
-            val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val runningTasks = activityManager.getRunningTasks(1)
-            
-            if (runningTasks.isNotEmpty()) {
-                val topActivity = runningTasks[0].topActivity
-                val packageName = topActivity?.packageName
-                
-                if (packageName != null) {
-                    return getAppNameFromPackage(packageName)
-                }
-            }
+            val intent = Intent("com.lacs.addblocktest.VPN_STATE_CHANGED")
+            intent.putExtra("vpn_state", state)
+            intent.setPackage(packageName)
+            sendBroadcast(intent)
+            Log.d(TAG, "📡 [BROADCAST] ✅ Estado '$state' enviado correctamente")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ [ERROR] No se pudo obtener app en primer plano: ${e.message}")
-        }
-        return "App Desconocida"
-    }
-    
-    /**
-     * Obtiene el nombre legible de una app a partir de su package name
-     */
-    private fun getAppNameFromPackage(packageName: String): String {
-        try {
-            val packageManager = packageManager
-            val applicationInfo = packageManager.getApplicationInfo(packageName, 0)
-            return packageManager.getApplicationLabel(applicationInfo).toString()
-        } catch (e: Exception) {
-            Log.e(TAG, "❌ [ERROR] No se pudo obtener nombre de app para $packageName: ${e.message}")
-            return packageName // Devolver package name si no se puede obtener el nombre
+            Log.e(TAG, "📡 [BROADCAST] ❌ Error enviando estado: ${e.message}")
         }
     }
     
+    private fun sendStatsUpdate() {
+        Log.d(TAG, "📡 [BROADCAST] Enviando estadísticas: ${packetsProcessed.get()} paquetes, ${adsBlocked.get()} anuncios")
+        
+        val intent = Intent(VpnManager.ACTION_VPN_STATS_UPDATED)
+        intent.putExtra(VpnManager.EXTRA_PACKETS_PROCESSED, packetsProcessed.get())
+        intent.putExtra(VpnManager.EXTRA_ADS_BLOCKED, adsBlocked.get())
+        intent.setPackage(packageName) // Asegurar que solo nuestra app reciba el broadcast
+        sendBroadcast(intent)
+        Log.d(TAG, "📡 [BROADCAST] ✅ Estadísticas enviadas: ${packetsProcessed.get()} paquetes, ${adsBlocked.get()} bloqueados")
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -515,56 +492,24 @@ class AdBlockVpnService : VpnService() {
             notificationManager.createNotificationChannel(channel)
         }
     }
-    
+
     private fun createNotification(): Notification {
-        // Usar className string para evitar problemas de compilación circular
-        val intent = Intent().apply {
-            setClassName(packageName, "com.lacs.addblocktest.MainActivity")
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val stopIntent = Intent(this, AdBlockVpnService::class.java).apply {
+            action = ACTION_STOP_VPN
         }
-        val pendingIntent = PendingIntent.getActivity(
-            this, 0, intent,
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            0,
+            stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        
+
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setContentTitle("🛡️ AdBlock VPN Activo")
-            .setContentText("🔄 Procesados: ${packetsProcessed.get()} paquetes - Funciona en segundo plano")
+            .setContentTitle("AdBlock VPN Activo")
+            .setContentText("Bloqueando anuncios en segundo plano")
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentIntent(pendingIntent)
             .setOngoing(true)
+            .addAction(R.drawable.ic_launcher_foreground, "Desconectar", stopPendingIntent)
             .build()
-    }
-    
-    // ===== COMUNICACIÓN CON LA UI =====
-    
-    private fun sendStateUpdate(state: String) {
-        Log.d(TAG, "📡 [BROADCAST] Enviando estado: '$state'")
-        try {
-            val intent = Intent("com.lacs.addblocktest.VPN_STATE_CHANGED")
-            intent.putExtra("vpn_state", state)
-            intent.setPackage(packageName) // Asegurar que solo nuestra app reciba el broadcast
-            sendBroadcast(intent)
-            Log.d(TAG, "📡 [BROADCAST] ✅ Estado '$state' enviado correctamente")
-        } catch (e: Exception) {
-            Log.e(TAG, "📡 [BROADCAST] ❌ Error enviando estado: ${e.message}")
-        }
-    }
-    
-    private fun sendStatsUpdate() {
-        val appsList = synchronized(appsWithBlockedAds) {
-            appsWithBlockedAds.toList()
-        }
-        
-        Log.d(TAG, "📡 [BROADCAST] Enviando estadísticas: ${packetsProcessed.get()} paquetes, ${adsBlocked.get()} anuncios, ${appsList.size} apps")
-        Log.d(TAG, "📡 [BROADCAST] Apps con anuncios: $appsList")
-        
-        val intent = Intent(VpnManager.ACTION_VPN_STATS_UPDATED)
-        intent.putExtra(VpnManager.EXTRA_PACKETS_PROCESSED, packetsProcessed.get())
-        intent.putExtra(VpnManager.EXTRA_ADS_BLOCKED, adsBlocked.get())
-        intent.putStringArrayListExtra(VpnManager.EXTRA_APPS_WITH_BLOCKED_ADS, ArrayList(appsList))
-        intent.setPackage(packageName) // ✅ FALTABA ESTO - Asegurar que solo nuestra app reciba el broadcast
-        sendBroadcast(intent)
-        Log.d(TAG, "📡 [BROADCAST] ✅ Estadísticas enviadas: ${packetsProcessed.get()} paquetes, ${adsBlocked.get()} bloqueados, ${appsList.size} apps")
     }
 }

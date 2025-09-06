@@ -35,7 +35,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ivStatusIcon: ImageView
     private lateinit var tvVpnStatus: TextView
     private lateinit var tvStatusDescription: TextView
-    private lateinit var tvAdsBlocked: TextView
     private lateinit var layoutVpnStatus: android.widget.LinearLayout
     
     // Timer para actualizar estadísticas
@@ -85,7 +84,6 @@ class MainActivity : AppCompatActivity() {
         ivStatusIcon = findViewById(R.id.ivStatusIcon)
         tvVpnStatus = findViewById(R.id.tvVpnStatus)
         tvStatusDescription = findViewById(R.id.tvStatusDescription)
-        tvAdsBlocked = findViewById(R.id.tvAdsBlocked)
         layoutVpnStatus = findViewById(R.id.layoutVpnStatus)
     }
     
@@ -216,34 +214,15 @@ class MainActivity : AppCompatActivity() {
     
     private fun updateStatistics(stats: ServiceStatistics) {
         runOnUiThread {
-            Log.d(TAG, "📊 [STATS-UPDATE] Recibidas estadísticas - Apps: ${stats.appsWithBlockedAds}")
+            Log.d(TAG, "📊 [STATS-UPDATE] Recibidas estadísticas - Paquetes: ${stats.packetsProcessed}, Ads: ${stats.adsBlocked}")
             
             if (stats.isRunning) {
-                // Mostrar lista de apps con anuncios bloqueados en lugar de contador
-                if (stats.appsWithBlockedAds.isNotEmpty()) {
-                    val appsText = if (stats.appsWithBlockedAds.size == 1) {
-                        "🛡️ Anuncios bloqueados en: ${stats.appsWithBlockedAds[0]}"
-                    } else {
-                        "🛡️ Anuncios bloqueados en ${stats.appsWithBlockedAds.size} apps"
-                    }
-                    tvAdsBlocked.text = appsText
-                    Log.d(TAG, "📊 [UI-UPDATE] Mostrando: $appsText")
-                } else {
-                    tvAdsBlocked.text = "🛡️ Sin anuncios detectados aún"
-                    Log.d(TAG, "📊 [UI-UPDATE] Sin apps con anuncios detectados")
-                }
-                
-                // 🎨 COLORES: Verde para stats activas
-                tvAdsBlocked.setTextColor(getColor(R.color.vpn_connected))
-                
-                if (stats.currentActiveApp.isNotEmpty()) {
-                    tvStatusDescription.text = "📱 App activa: ${stats.currentActiveApp}"
-                }
+                // Actualizar descripción con estadísticas básicas
+                tvStatusDescription.text = "🛡️ ${stats.adsBlocked} anuncios bloqueados • ${stats.packetsProcessed} paquetes procesados"
+                Log.d(TAG, "📊 [UI-UPDATE] Stats actualizadas: ${stats.adsBlocked} ads bloqueados")
             } else {
-                tvAdsBlocked.text = "🛡️ VPN desconectado"
-                
-                // 🎨 COLORES: Gris para stats inactivas
-                tvAdsBlocked.setTextColor(getColor(R.color.vpn_disconnected))
+                tvStatusDescription.text = "Toca el switch para activar el bloqueo de anuncios"
+                Log.d(TAG, "� [UI-UPDATE] VPN desconectado - stats reseteadas")
             }
         }
     }
@@ -276,11 +255,32 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         Log.d(TAG, "🔄 [LIFECYCLE] MainActivity onResume - App en primer plano")
+        
+        // 🔄 SINCRONIZAR UI CON ESTADO REAL DEL VPN
+        syncUiWithVpnState()
+    }
+    
+    private fun syncUiWithVpnState() {
+        Log.d(TAG, "🔄 [SYNC] Sincronizando UI con estado real del VPN")
+        
+        // Forzar actualización del estado observado
+        vpnManager.checkCurrentState()
+        
+        // Reactivar el timer de estadísticas si el VPN está conectado
+        val currentState = vpnManager.vpnState.value
+        if (currentState == VpnState.CONNECTED) {
+            Log.d(TAG, "🔄 [SYNC] VPN ya estaba conectado - reactivando timer")
+            startStatsTimer()
+        }
     }
     
     override fun onPause() {
         super.onPause()
         Log.d(TAG, "⏸️ [LIFECYCLE] MainActivity onPause - App pasa a segundo plano")
         Log.d(TAG, "🎯 [TEST] *** CAMBIO DE APP - VPN DEBE SEGUIR FUNCIONANDO ***")
+        
+        // ⏸️ PAUSAR TIMER DE ESTADÍSTICAS PARA AHORRAR RECURSOS
+        stopStatsTimer()
+        Log.d(TAG, "⏸️ [LIFECYCLE] Timer de estadísticas pausado")
     }
 }

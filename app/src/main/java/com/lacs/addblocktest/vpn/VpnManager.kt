@@ -150,6 +150,19 @@ class VpnManager(private val context: Context) {
         }
     }
     
+    fun checkCurrentState() {
+        Log.d(TAG, "🔄 [CHECK-STATE] Verificando estado actual del VPN")
+        // Solicitar al servicio que envíe su estado actual
+        val intent = Intent(context, AdBlockVpnService::class.java)
+        intent.action = "REQUEST_STATE_UPDATE"
+        try {
+            context.startService(intent)
+            Log.d(TAG, "🔄 [CHECK-STATE] Solicitud de estado enviada al servicio")
+        } catch (e: Exception) {
+            Log.e(TAG, "🔄 [CHECK-STATE] Error verificando estado: ${e.message}")
+        }
+    }
+    
     fun cleanup() {
         Log.d(TAG, "🧹 [CLEANUP] Limpiando VpnManager...")
         try {

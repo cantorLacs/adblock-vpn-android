@@ -12,10 +12,10 @@ class VpnManagerTest {
     fun testVpnStateEnum() {
         // Verificar que todos los estados están definidos
         val states = VpnState.values()
-        assertTrue(states.contains(VpnState.DISCONNECTED))
-        assertTrue(states.contains(VpnState.CONNECTING))
+        assertTrue(states.contains(VpnState.STOPPED))
+        assertTrue(states.contains(VpnState.STARTING))
         assertTrue(states.contains(VpnState.CONNECTED))
-        assertTrue(states.contains(VpnState.DISCONNECTING))
+        assertTrue(states.contains(VpnState.STOPPING))
         assertTrue(states.contains(VpnState.ERROR))
     }
     
@@ -24,33 +24,26 @@ class VpnManagerTest {
         val stats = ServiceStatistics(
             isRunning = true,
             packetsProcessed = 100,
-            adsBlocked = 5,
-            dnsQueries = 80,
-            blockRate = 0.0625,
-            topBlockedDomains = listOf("doubleclick.net" to 3L, "googlesyndication.com" to 2L),
-            categoryStats = emptyMap()
+            adsBlocked = 5
         )
         
         // Verificar que las estadísticas se crean correctamente
         assertEquals(100L, stats.packetsProcessed)
         assertEquals(5L, stats.adsBlocked)
-        assertEquals(80L, stats.dnsQueries)
-        assertEquals(0.0625, stats.blockRate, 0.001)
         assertTrue(stats.isRunning)
     }
     
     @Test
-    fun testBlockRateCalculation() {
+    fun testAdBlockingBasics() {
         val stats = ServiceStatistics(
             isRunning = true,
             packetsProcessed = 200,
-            adsBlocked = 10,
-            dnsQueries = 100,
-            blockRate = 0.1, // 10%
-            topBlockedDomains = emptyList(),
-            categoryStats = emptyMap()
+            adsBlocked = 10
         )
         
-        assertEquals(0.1, stats.blockRate, 0.001)
+        // Verificar que se pueden procesar paquetes y bloquear ads
+        assertEquals(200L, stats.packetsProcessed)
+        assertEquals(10L, stats.adsBlocked)
+        assertTrue(stats.isRunning)
     }
 }
