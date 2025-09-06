@@ -88,8 +88,6 @@ class VpnManager(private val context: Context) {
                 filter,
                 Context.RECEIVER_NOT_EXPORTED
             )
-        } else {
-            context.registerReceiver(vpnStateReceiver, filter)
         }
         
         Log.d(TAG, "📡 [INIT] BroadcastReceiver registrado con flags de seguridad")
