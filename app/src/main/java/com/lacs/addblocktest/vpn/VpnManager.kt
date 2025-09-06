@@ -18,6 +18,7 @@ class VpnManager(private val context: Context) {
         const val EXTRA_VPN_STATE = "vpn_state"
         const val EXTRA_PACKETS_PROCESSED = "packets_processed"
         const val EXTRA_ADS_BLOCKED = "ads_blocked"
+        const val EXTRA_APPS_WITH_BLOCKED_ADS = "apps_with_blocked_ads"
     }
     
     val vpnState = MutableLiveData(VpnState.STOPPED)
@@ -56,13 +57,15 @@ class VpnManager(private val context: Context) {
                 ACTION_VPN_STATS_UPDATED -> {
                     val packets = intent.getLongExtra(EXTRA_PACKETS_PROCESSED, 0)
                     val blocked = intent.getLongExtra(EXTRA_ADS_BLOCKED, 0)
-                    Log.d(TAG, "📊 [BROADCAST] Stats - Paquetes: $packets, Bloqueados: $blocked")
+                    val appsList = intent.getStringArrayListExtra(EXTRA_APPS_WITH_BLOCKED_ADS) ?: emptyList()
+                    Log.d(TAG, "📊 [BROADCAST] Stats - Paquetes: $packets, Bloqueados: $blocked, Apps: ${appsList.size}")
                     
                     statistics.value = ServiceStatistics(
                         isRunning = vpnState.value == VpnState.CONNECTED,
                         packetsProcessed = packets,
                         adsBlocked = blocked,
-                        currentActiveApp = ""
+                        currentActiveApp = "",
+                        appsWithBlockedAds = appsList
                     )
                 }
                 else -> {
@@ -121,7 +124,8 @@ class VpnManager(private val context: Context) {
             isRunning = false,
             packetsProcessed = 0,
             adsBlocked = 0,
-            currentActiveApp = ""
+            currentActiveApp = "",
+            appsWithBlockedAds = emptyList()
         )
         
         // Detener el servicio

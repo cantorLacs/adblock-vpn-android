@@ -1,11 +1,14 @@
 package com.lacs.addblocktest.vpn
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
@@ -19,6 +22,15 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Resultado del análisis de un paquete para detectar anuncios
+ */
+data class PacketAnalysisResult(
+    val shouldBlock: Boolean = false,
+    val domain: String = "",
+    val appName: String = ""
+)
 
 class AdBlockVpnService : VpnService() {
     
@@ -56,6 +68,9 @@ class AdBlockVpnService : VpnService() {
     
     // Domain blacklist manager para detección real de anuncios
     private lateinit var domainBlacklistManager: DomainBlacklistManager
+    
+    // Lista de apps con anuncios bloqueados (para evitar duplicados)
+    private val appsWithBlockedAds = mutableSetOf<String>()
     
     // Thread para procesamiento de paquetes
     private var packetProcessingThread: Thread? = null
@@ -232,8 +247,11 @@ class AdBlockVpnService : VpnService() {
         // PASO 6: Resetear contadores
         packetsProcessed.set(0)
         adsBlocked.set(0)
+        synchronized(appsWithBlockedAds) {
+            appsWithBlockedAds.clear()
+        }
         packetProcessingThread = null
-        Log.d(TAG, "🛑 [STEP-6] ✅ Contadores reseteados")
+        Log.d(TAG, "🛑 [STEP-6] ✅ Contadores y lista de apps reseteados")
         
         // PASO 7: Terminar el servicio
         try {
@@ -273,11 +291,14 @@ class AdBlockVpnService : VpnService() {
                     debugCounter++
                     
                     // 🛡️ DETECCIÓN REAL: Parsear paquete para buscar DNS
-                    val shouldBlock = analyzePacketForAds(packet, length)
+                    val blockResult = analyzePacketForAds(packet, length)
                     
-                    if (shouldBlock) {
+                    if (blockResult.shouldBlock) {
                         adsBlocked.incrementAndGet()
-                        Log.d(TAG, "🛡️ [AD-BLOCK] ¡ANUNCIO REAL BLOQUEADO! Total: ${adsBlocked.get()}")
+                        
+                        Log.d(TAG, "🛡️ [AD-BLOCK] ¡ANUNCIO REAL BLOQUEADO! Total: ${adsBlocked.incrementAndGet()}")
+                        Log.d(TAG, "🛡️ [AD-BLOCK] Dominio: ${blockResult.domain} | App: ${blockResult.appName}")
+                        Log.d(TAG, "🛡️ [APPS-LIST] Apps con anuncios bloqueados: ${appsWithBlockedAds.size}")
                         // No escribir el paquete al output para bloquearlo
                     } else {
                         // Permitir el paquete
@@ -320,20 +341,20 @@ class AdBlockVpnService : VpnService() {
     /**
      * Analiza un paquete para detectar si contiene solicitudes a dominios de anuncios
      */
-    private fun analyzePacketForAds(packet: ByteArray, length: Int): Boolean {
+    private fun analyzePacketForAds(packet: ByteArray, length: Int): PacketAnalysisResult {
         try {
-            if (length < 20) return false // Demasiado pequeño para ser IP
+            if (length < 20) return PacketAnalysisResult() // Demasiado pequeño para ser IP
             
             // Parsear header IP
             val version = (packet[0].toInt() shr 4) and 0xF
-            if (version != 4) return false // Solo IPv4 por ahora
+            if (version != 4) return PacketAnalysisResult() // Solo IPv4 por ahora
             
             val protocol = packet[9].toInt() and 0xFF
-            if (protocol != 17) return false // Solo UDP (DNS típicamente usa UDP)
+            if (protocol != 17) return PacketAnalysisResult() // Solo UDP (DNS típicamente usa UDP)
             
             // Obtener longitud del header IP
             val ihl = (packet[0].toInt() and 0xF) * 4
-            if (length < ihl + 8) return false // Necesario para header UDP
+            if (length < ihl + 8) return PacketAnalysisResult() // Necesario para header UDP
             
             // Parsear header UDP
             val udpOffset = ihl
@@ -341,17 +362,17 @@ class AdBlockVpnService : VpnService() {
                           (packet[udpOffset + 3].toInt() and 0xFF)
             
             // Solo analizar tráfico DNS (puerto 53)
-            if (destPort != 53) return false
+            if (destPort != 53) return PacketAnalysisResult()
             
             // Parsear DNS
             val dnsOffset = udpOffset + 8
-            if (length < dnsOffset + 12) return false // Header DNS mínimo
+            if (length < dnsOffset + 12) return PacketAnalysisResult() // Header DNS mínimo
             
             // Extraer preguntas DNS
             val questions = ((packet[dnsOffset + 4].toInt() and 0xFF) shl 8) or 
                            (packet[dnsOffset + 5].toInt() and 0xFF)
             
-            if (questions == 0) return false
+            if (questions == 0) return PacketAnalysisResult()
             
             // Parsear primera pregunta DNS
             var offset = dnsOffset + 12
@@ -364,8 +385,26 @@ class AdBlockVpnService : VpnService() {
                 val isBlocked = domainBlacklistManager.isBlocked(domain)
                 if (isBlocked) {
                     val category = domainBlacklistManager.getCategory(domain)
+                    val appName = getCurrentForegroundApp()
+                    
                     Log.d(TAG, "🚫 [BLOCKED] Dominio bloqueado: $domain (categoría: $category)")
-                    return true
+                    Log.d(TAG, "📱 [APP-DETECTION] App detectada para dominio bloqueado: '$appName'")
+                    
+                    // Agregar app a la lista si se detectó correctamente
+                    if (appName.isNotEmpty()) {
+                        synchronized(appsWithBlockedAds) {
+                            val wasAdded = appsWithBlockedAds.add(appName)
+                            Log.d(TAG, "📱 [APP-LIST] App '$appName' ${if (wasAdded) "agregada" else "ya existía"}. Total apps: ${appsWithBlockedAds.size}")
+                        }
+                    } else {
+                        Log.w(TAG, "⚠️ [APP-DETECTION] No se pudo detectar la app activa para dominio: $domain")
+                    }
+                    
+                    return PacketAnalysisResult(
+                        shouldBlock = true,
+                        domain = domain,
+                        appName = appName
+                    )
                 }
             }
             
@@ -373,7 +412,7 @@ class AdBlockVpnService : VpnService() {
             Log.e(TAG, "❌ [ERROR] Error analizando paquete: ${e.message}")
         }
         
-        return false
+        return PacketAnalysisResult()
     }
     
     /**
@@ -423,6 +462,42 @@ class AdBlockVpnService : VpnService() {
         } catch (e: Exception) {
             Log.e(TAG, "❌ [ERROR] Error parseando DNS name: ${e.message}")
             return null
+        }
+    }
+    
+    /**
+     * Obtiene el nombre de la app que está en primer plano
+     */
+    private fun getCurrentForegroundApp(): String {
+        try {
+            val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val runningTasks = activityManager.getRunningTasks(1)
+            
+            if (runningTasks.isNotEmpty()) {
+                val topActivity = runningTasks[0].topActivity
+                val packageName = topActivity?.packageName
+                
+                if (packageName != null) {
+                    return getAppNameFromPackage(packageName)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ [ERROR] No se pudo obtener app en primer plano: ${e.message}")
+        }
+        return "App Desconocida"
+    }
+    
+    /**
+     * Obtiene el nombre legible de una app a partir de su package name
+     */
+    private fun getAppNameFromPackage(packageName: String): String {
+        try {
+            val packageManager = packageManager
+            val applicationInfo = packageManager.getApplicationInfo(packageName, 0)
+            return packageManager.getApplicationLabel(applicationInfo).toString()
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ [ERROR] No se pudo obtener nombre de app para $packageName: ${e.message}")
+            return packageName // Devolver package name si no se puede obtener el nombre
         }
     }
     
@@ -477,12 +552,19 @@ class AdBlockVpnService : VpnService() {
     }
     
     private fun sendStatsUpdate() {
-        Log.d(TAG, "📡 [BROADCAST] Enviando estadísticas: ${packetsProcessed.get()} paquetes")
+        val appsList = synchronized(appsWithBlockedAds) {
+            appsWithBlockedAds.toList()
+        }
+        
+        Log.d(TAG, "📡 [BROADCAST] Enviando estadísticas: ${packetsProcessed.get()} paquetes, ${adsBlocked.get()} anuncios, ${appsList.size} apps")
+        Log.d(TAG, "📡 [BROADCAST] Apps con anuncios: $appsList")
+        
         val intent = Intent(VpnManager.ACTION_VPN_STATS_UPDATED)
         intent.putExtra(VpnManager.EXTRA_PACKETS_PROCESSED, packetsProcessed.get())
         intent.putExtra(VpnManager.EXTRA_ADS_BLOCKED, adsBlocked.get())
+        intent.putStringArrayListExtra(VpnManager.EXTRA_APPS_WITH_BLOCKED_ADS, ArrayList(appsList))
         intent.setPackage(packageName) // ✅ FALTABA ESTO - Asegurar que solo nuestra app reciba el broadcast
         sendBroadcast(intent)
-        Log.d(TAG, "📡 [BROADCAST] ✅ Estadísticas enviadas: ${packetsProcessed.get()} paquetes, ${adsBlocked.get()} bloqueados")
+        Log.d(TAG, "📡 [BROADCAST] ✅ Estadísticas enviadas: ${packetsProcessed.get()} paquetes, ${adsBlocked.get()} bloqueados, ${appsList.size} apps")
     }
 }

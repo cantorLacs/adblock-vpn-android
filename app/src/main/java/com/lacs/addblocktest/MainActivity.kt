@@ -216,8 +216,22 @@ class MainActivity : AppCompatActivity() {
     
     private fun updateStatistics(stats: ServiceStatistics) {
         runOnUiThread {
+            Log.d(TAG, "📊 [STATS-UPDATE] Recibidas estadísticas - Apps: ${stats.appsWithBlockedAds}")
+            
             if (stats.isRunning) {
-                tvAdsBlocked.text = "🛡️ Anuncios bloqueados: ${stats.adsBlocked}"
+                // Mostrar lista de apps con anuncios bloqueados en lugar de contador
+                if (stats.appsWithBlockedAds.isNotEmpty()) {
+                    val appsText = if (stats.appsWithBlockedAds.size == 1) {
+                        "🛡️ Anuncios bloqueados en: ${stats.appsWithBlockedAds[0]}"
+                    } else {
+                        "🛡️ Anuncios bloqueados en ${stats.appsWithBlockedAds.size} apps"
+                    }
+                    tvAdsBlocked.text = appsText
+                    Log.d(TAG, "📊 [UI-UPDATE] Mostrando: $appsText")
+                } else {
+                    tvAdsBlocked.text = "🛡️ Sin anuncios detectados aún"
+                    Log.d(TAG, "📊 [UI-UPDATE] Sin apps con anuncios detectados")
+                }
                 
                 // 🎨 COLORES: Verde para stats activas
                 tvAdsBlocked.setTextColor(getColor(R.color.vpn_connected))
@@ -226,7 +240,7 @@ class MainActivity : AppCompatActivity() {
                     tvStatusDescription.text = "📱 App activa: ${stats.currentActiveApp}"
                 }
             } else {
-                tvAdsBlocked.text = "🛡️ Anuncios bloqueados: 0"
+                tvAdsBlocked.text = "🛡️ VPN desconectado"
                 
                 // 🎨 COLORES: Gris para stats inactivas
                 tvAdsBlocked.setTextColor(getColor(R.color.vpn_disconnected))
