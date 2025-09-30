@@ -161,7 +161,6 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 
 - Some system apps may bypass VPN filtering
 - Battery optimization may affect background operation
-- Requires manual VPN permission grant on first use
 
 ## 🔮 Future Enhancements
 
@@ -170,16 +169,3 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 - Advanced filtering rules and categories
 - Usage analytics and reporting
 - Multiple VPN server support
-
-## 👨‍💻 Author
-
-**LaSalle Internship Project**
-- Email: [your-email@example.com]
-- GitHub: [@yourusername]
-
-## 📚 Acknowledgments
-
-- Android VPN Service documentation
-- Material Design guidelines
-- Open source ad blocking filter lists
-- Android development community
