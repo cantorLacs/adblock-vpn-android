@@ -507,9 +507,9 @@ class AdBlockVpnService : VpnService() {
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle("AdBlock VPN Activo")
             .setContentText("Bloqueando anuncios en segundo plano")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_shield_security)
             .setOngoing(true)
-            .addAction(R.drawable.ic_launcher_foreground, "Desconectar", stopPendingIntent)
+            .addAction(R.drawable.ic_shield_security, "Desconectar", stopPendingIntent)
             .build()
     }
 }

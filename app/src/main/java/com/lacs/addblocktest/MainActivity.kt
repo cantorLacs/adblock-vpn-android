@@ -145,7 +145,7 @@ class MainActivity : AppCompatActivity() {
                     Log.d(TAG, "📱 [UI-UPDATE] Estado: Desconectado")
                     tvVpnStatus.text = "Desconectado"
                     tvStatusDescription.text = "AdBlock VPN desactivado"
-                    ivStatusIcon.setImageResource(R.drawable.ic_launcher_foreground)
+                    ivStatusIcon.setImageResource(R.drawable.ic_vpn_off)
                     switchVpn.isChecked = false
                     
                     // 🎨 COLORES: Gris para desconectado
@@ -160,7 +160,7 @@ class MainActivity : AppCompatActivity() {
                     Log.d(TAG, "📱 [UI-UPDATE] Estado: Conectando...")
                     tvVpnStatus.text = "Conectando..."
                     tvStatusDescription.text = "⚡ Estableciendo conexión VPN..."
-                    ivStatusIcon.setImageResource(R.drawable.ic_launcher_foreground)
+                    ivStatusIcon.setImageResource(R.drawable.ic_vpn_connecting)
                     
                     // 🎨 COLORES: Naranja para conectando
                     tvVpnStatus.setTextColor(getColor(R.color.vpn_connecting))
@@ -171,7 +171,7 @@ class MainActivity : AppCompatActivity() {
                     Log.d(TAG, "📱 [UI-UPDATE] Estado: ✅ CONECTADO - SEGUNDO PLANO ACTIVO")
                     tvVpnStatus.text = "✅ Conectado"
                     tvStatusDescription.text = "🛡️ AdBlock VPN activo - Bloqueando anuncios"
-                    ivStatusIcon.setImageResource(R.drawable.ic_launcher_foreground)
+                    ivStatusIcon.setImageResource(R.drawable.ic_vpn_connected)
                     switchVpn.isChecked = true
                     
                     // 🎨 COLORES: Verde para conectado
@@ -186,7 +186,7 @@ class MainActivity : AppCompatActivity() {
                     Log.d(TAG, "📱 [UI-UPDATE] Estado: Desconectando...")
                     tvVpnStatus.text = "Desconectando..."
                     tvStatusDescription.text = "🔄 Cerrando conexión VPN..."
-                    ivStatusIcon.setImageResource(R.drawable.ic_launcher_foreground)
+                    ivStatusIcon.setImageResource(R.drawable.ic_vpn_connecting)
                     
                     // 🎨 COLORES: Rojo naranja para desconectando
                     tvVpnStatus.setTextColor(getColor(R.color.vpn_stopping))
@@ -197,7 +197,7 @@ class MainActivity : AppCompatActivity() {
                     Log.d(TAG, "📱 [UI-UPDATE] Estado: ❌ Error")
                     tvVpnStatus.text = "❌ Error"
                     tvStatusDescription.text = "⚠️ Error en la conexión VPN"
-                    ivStatusIcon.setImageResource(R.drawable.ic_launcher_foreground)
+                    ivStatusIcon.setImageResource(R.drawable.ic_vpn_error)
                     switchVpn.isChecked = false
                     
                     // 🎨 COLORES: Rojo para error

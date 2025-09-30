@@ -1,0 +1,185 @@
+Perfecto — buen diagnóstico. Tienes identificados los límites de Android y las opciones que ya probaste; aquí te doy un plan práctico, con **soluciones probadas**, código listo para integrar y las limitaciones/permisos que deberás aceptar. Lo más importante: **hay una API moderna que resuelve esto (API 29+)** y varios *fallbacks* cuando no está disponible.
+
+# Resumen rápido (en 1 línea)
+
+* **Mejor opción (Android 10+, API 29+):** usar `ConnectivityManager.getConnectionOwnerUid(...)` para mapear una conexión (local+remota+protocolo) → `uid` → paquete. ([Stack Overflow][1], [Android Developers][2])
+* **Fallbacks:** (1) intentar leer `/proc/net/*` (limitado / bloqueado en Android Q+), (2) correlacionar por tiempo con `UsageStatsManager` o `AccessibilityService`, (3) en dispositivos rooteados usar mapping por inode. ([Stack Overflow][3])
+
+---
+
+# 1) Implementación recomendada — **ConnectivityManager.getConnectionOwnerUid** (API 29+)
+
+**Idea:** cuando tu VPN analiza un paquete (p. ej. DNS a `graph.facebook.com`), extraes las direcciones y puertos (local y remote) y llamas a `getConnectionOwnerUid(protocol, localAddr, remoteAddr)`. Si te devuelve un `uid >= 0`, mapeas a package names con `PackageManager.getPackagesForUid(uid)` y ya tienes el app friendly name para la UI.
+
+Ejemplo Kotlin (minimal, para integrar en `analyzePacketForAds` — adapta extracción de IP/puertos desde tu parser de paquetes TUN):
+
+```kotlin
+import android.net.ConnectivityManager
+import java.net.InetSocketAddress
+import android.content.Context
+
+fun getOwnerPackageForConnection(ctx: Context,
+                                 protocol: Int, // 6 TCP, 17 UDP (OsConstants.IPPROTO_TCP/UDP)
+                                 localIp: String, localPort: Int,
+                                 remoteIp: String, remotePort: Int): String? {
+    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    return try {
+        val local = InetSocketAddress(localIp, localPort)
+        val remote = InetSocketAddress(remoteIp, remotePort)
+        val uid = cm.getConnectionOwnerUid(protocol, local, remote)
+        if (uid == -1 || uid == android.os.Process.INVALID_UID) return null
+        val pkgs = ctx.packageManager.getPackagesForUid(uid)
+        pkgs?.firstOrNull()
+    } catch (e: Exception) {
+        null
+    }
+}
+```
+
+* **Nota práctica:** para DNS UDP usar `protocol = 17` (IPPROTO\_UDP). Para conexiones TCP usar `6`.
+* **Comportamiento:** funciona bien en Android 10+ y es la forma más directa y robusta. ([Stack Overflow][1])
+
+---
+
+# 2) Fallback #1 — `/proc/net/tcp` & `/proc/net/udp` (solo en versiones antiguas / con permisos)
+
+* Históricamente podías leer `/proc/net/tcp{,6}` y `/proc/net/udp{,6}`, que contienen una columna `uid` por socket; con eso se mapea UID→paquete. **Pero** en Android Q (Android 10) y superiores el acceso puede dar `EACCES` (no fiable). No depende de tu VPN: es restricción del sistema. ([Stack Overflow][3], [OWASP Mobile Application Security][4])
+* **Usa esto solo como fallback para dispositivos más antiguos (API < 29) o en builds personalizados/rooteados.**
+
+---
+
+# 3) Fallback #2 — correlación temporal con UsageStatsManager / AccessibilityService
+
+Cuando `getConnectionOwnerUid` no está disponible o devuelve `INVALID_UID`, puedes **correlacionar** el evento de red con la app que estuvo en foreground en el intervalo de tiempo (ej. -5s a +2s). No es perfecto, pero mejora identificaciones de muchos casos.
+
+a) **UsageStatsManager**
+
+* Requiere que el usuario active *Usage access* en Settings (permiso `PACKAGE_USAGE_STATS`).
+* Permite consultar `queryEvents()` o `queryUsageStats()` y escoger la app con `lastTimeUsed` más reciente en la ventana. ([Android Developers][5], [Stack Overflow][6])
+
+Ejemplo (simplificado):
+
+```kotlin
+import android.app.usage.UsageStatsManager
+import android.app.usage.UsageEvents
+
+fun getLikelyForegroundPackage(ctx: Context, sinceMillis: Long, untilMillis: Long): String? {
+    val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    val events = usm.queryEvents(sinceMillis, untilMillis)
+    var lastPackage: String? = null
+    val ev = UsageEvents.Event()
+    while (events.hasNextEvent()) {
+        events.getNextEvent(ev)
+        if (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+            lastPackage = ev.packageName
+        }
+    }
+    return lastPackage
+}
+```
+
+b) **AccessibilityService** (más “real-time”)
+
+* Si pides al usuario habilitar tu `AccessibilityService`, puedes recibir eventos `WINDOW_STATE_CHANGED` con `packageName` al instante y mantener un registro en memoria (timestamp→package).
+* Es más intrusivo (usuarios deben activarlo), pero ofrece detección en tiempo real para foreground switching. ([GitHub][7])
+
+**IMPORTANTE:** ambos métodos **no garantizan** identificar apps que envían tráfico desde background (servicios) o SDKs publicitarios que ejecutan tráfico desde procesos distintos al foreground. En esos casos la única forma robusta es `getConnectionOwnerUid` o acceso a `/proc`/root.
+
+---
+
+# 4) Diseño recomendado para tu flujo (cómo integrarlo sin reestructurar mucho)
+
+1. **Al detectar un dominio/ad bloqueado** (tu actual `analyzePacketForAds`): parsea IPs/puertos y protocolo (UDP para DNS).
+2. **Intent 1 (rápido):** llamar `getConnectionOwnerUid(...)`. Si UID válido → mapear a paquete → actualizar `ServiceStatistics.appsWithBlockedAds`. (Esto será la solución ideal en Android 10+). ([Stack Overflow][1])
+3. **Intent 2 (fallback):** si getConnectionOwnerUid falla o devuelve -1:
+
+   * a) si API < 29 intenta leer `/proc/net/*` para obtener uid (solo en dispositivos antiguos).
+   * b) si usuario dio *Usage access* -> consulta UsageStats con una ventana corta (ej. last 5s) y toma app más probable.
+   * c) si usuario habilitó AccessibilityService -> busca paquete con timestamp más cercano.
+4. **Si todo falla:** agrupar la detección por dominio + heurísticas (ej. dominio pertenece a Unity Ads → mostrar sugerencia “Probablemente: juegos / Unity-based apps” y ofrecer botón “Mejora precisión” que explique activar Usage/Accessibility para etiquetado exacto).
+
+---
+
+# 5) Código de ejemplo integrado (esqueleto dentro de `analyzePacketForAds`)
+
+```kotlin
+private fun analyzePacketForAds(packet: ByteArray): PacketAnalysisResult {
+    // 1) parsea paquete (IP headers) -> obtén localIp/localPort, remoteIp/remotePort, protocol
+    val (localIp, localPort, remoteIp, remotePort, protocol) = parseIpPacket(packet)
+
+    // 2) intento principal (API 29+)
+    val packageName = getOwnerPackageForConnection(context, protocol, localIp, localPort, remoteIp, remotePort)
+    if (packageName != null) {
+        // actualizar estadísticas / UI
+        serviceStatistics.recordBlockedAdForApp(packageName)
+        return PacketAnalysisResult(blocked = true, appName = packageName)
+    }
+
+    // 3) fallback: usage stats (si permiso activo)
+    val now = System.currentTimeMillis()
+    val candidate = getLikelyForegroundPackage(context, now - 5000, now + 2000) // ventana 5s
+    if (candidate != null) {
+        serviceStatistics.recordBlockedAdForApp(candidate)
+        return PacketAnalysisResult(blocked = true, appName = candidate, fallback=true)
+    }
+
+    // 4) fallback final: marca no identificada
+    serviceStatistics.recordBlockedAdForApp("App No Identificada")
+    return PacketAnalysisResult(blocked = true, appName = "App No Identificada")
+}
+```
+
+---
+
+# 6) Permisos / UX que debes pedir (y cómo justificarlos al usuario)
+
+* **Ninguno** adicional para `getConnectionOwnerUid`. (Funciona desde la VPN service). ([Stack Overflow][1])
+* **Si usas UsageStatsManager:** pedir permiso `PACKAGE_USAGE_STATS` y guiar al usuario a **Settings → Usage access → tu app**. (Explícales por qué: mejorar etiquetas en la UI.) ([Android Developers][5])
+* **Si usas AccessibilityService:** pedir `BIND_ACCESSIBILITY_SERVICE` y mostrar pantalla/explicación; servicio solo registra package names y timestamps. (Es más invasivo; úsalo solo si el usuario opta.) ([GitHub][7])
+
+---
+
+# 7) Limitaciones reales (sé transparente en UI)
+
+* `getConnectionOwnerUid` **no funciona** en todos los entornos (Chromebooks/containers pueden devolver -1 en casos especiales). ([cs.android.com][8])
+* `UsageStats`/`Accessibility` **no identifican** trafico generado por servicios en background o por SDKs que usan procesos distintos; solo ofrecen una **probabilidad** basada en foreground history.
+* Leer `/proc/net/*` es cada vez menos fiable y puede ser bloqueado (EACCES en Android Q+). ([Stack Overflow][3])
+
+---
+
+# 8) Siguientes pasos concretos (qué implementar ahora)
+
+1. Añade la función `getOwnerPackageForConnection(...)` y llámala desde `analyzePacketForAds` (código arriba). Prueba en un dispositivo con Android 11/12/13.
+2. Implementa el *fallback* por UsageStats y haz que la app muestre un prompt “Mejorar la precisión” que lleve al usuario a permitir *Usage access*.
+3. Opcional: ofrecer “Activar detección en tiempo real (Accessibility)”, con explicación y link directo a la pantalla de activación.
+4. Testeo: genera tráfico ad desde apps conocidas (ej. apps con Unity Ads) y comprueba la tasa de acierto con/ sin permisos.
+
+---
+
+# Fuentes clave (para lectura / validación)
+
+* StackOverflow — respuesta que menciona `ConnectivityManager.getConnectionOwnerUid()` para mapear conexión → uid. ([Stack Overflow][1])
+* StackOverflow — `/proc/net/tcp` puede dar `EACCES` en Android Q. ([Stack Overflow][3])
+* `UsageStatsManager` doc (API usage / cómo obtener foreground info). ([Android Developers][5])
+* Ejemplos y discusión sobre correlación y VPN tests (Android CTS / Connectivity). ([android.googlesource.com][9], [Stack Overflow][10])
+
+---
+
+Si quieres, ahora **te doy 3 cosas concretas** (elige una y la entrego en este mismo turno):
+
+1. Código Kotlin listo a pegar en tu `AdBlockVpnService.kt` que parsea paquetes UDP (DNS) y hace la llamada a `getConnectionOwnerUid` *con manejo de errores* y logging.
+2. Implementación completa del fallback `UsageStatsManager` + UI prompt (incluye `Intent` para abrir la pantalla de Usage Access).
+3. Plantilla de texto UX (en español) para explicar a usuarios por qué pedir `Usage access` y `Accessibility` — para aumentar adopción de permisos.
+
+Dime cuál prefieres y te lo genero ya (no espero, lo hago ahora).
+
+[1]: https://stackoverflow.com/questions/49699096/is-there-a-way-to-see-which-app-sent-data-to-android-vpn-service?utm_source=chatgpt.com "Is there a way to see which app sent data to Android VPN ..."
+[2]: https://developer.android.com/reference/android/net/ConnectivityManager?utm_source=chatgpt.com "ConnectivityManager | API reference"
+[3]: https://stackoverflow.com/questions/58497492/acccess-to-proc-net-tcp-in-android-q?utm_source=chatgpt.com "Acccess to /proc/net/tcp in Android Q"
+[4]: https://mas.owasp.org/MASTG/techniques/android/MASTG-TECH-0028/?utm_source=chatgpt.com "MASTG-TECH-0028: Get Open Connections"
+[5]: https://developer.android.com/reference/android/app/usage/UsageStatsManager?utm_source=chatgpt.com "UsageStatsManager | API reference"
+[6]: https://stackoverflow.com/questions/38971472/using-usagestatsmanager-to-get-the-foreground-app?utm_source=chatgpt.com "Using UsageStatsManager to get the foreground app"
+[7]: https://github.com/ngdathd/ForegroundActivity?utm_source=chatgpt.com "ngdathd/ForegroundActivity: Get foreground activity using ..."
+[8]: https://cs.android.com/android/platform/superproject/%2B/master%3A/packages/modules/Connectivity/tests/cts/hostside/app/src/com/android/cts/net/hostside/VpnTest.java?utm_source=chatgpt.com "VpnTest.java"
+[9]: https://android.googlesource.com/platform/cts/%2B/29241a943a681670aa8b20f32e1f06171c553af9/hostsidetests/net/app/src/com/android/cts/net/hostside/VpnTest.java?utm_source=chatgpt.com "hostsidetests/net/app/src/com/android/cts/net/hostside/ ..."
+[10]: https://stackoverflow.com/questions/77661306/track-application-id-or-package-name-using-datagrampacket-in-android?utm_source=chatgpt.com "Track application id or package name using ..."
